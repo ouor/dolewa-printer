@@ -2,13 +2,15 @@
 
 블루투스 열전사 프린터 DOLEWA D8(`LX-D08`)로 웹 페이지에서 이미지를 바로 인쇄합니다. 라벨 한 장을 위끝부터 아래끝까지 찍고, 틈에서 뜯을 수 있게 내보냅니다. 앱 설치와 서버가 필요 없고 이미지는 브라우저 밖으로 나가지 않습니다.
 
+**[바로 쓰기: dorewa.ouor.me](https://dorewa.ouor.me)** (PC나 Android의 Chrome, Edge)
+
 ![라벨 두 장을 이어 찍은 모습](notes/images/08-final.jpg)
 
 *English: a dependency-free Web Bluetooth page that prints images on the DOLEWA D8 (LX-D08) thermal label printer, with edge-to-edge label alignment. The BLE protocol and paper-feed measurements are in [docs/protocol.md](docs/protocol.md) (Korean).*
 
-## 시작하기
+## 직접 실행하기
 
-Web Bluetooth를 지원하는 브라우저(PC나 Android의 Chrome, Edge)와 Python 3이 필요합니다.
+Web Bluetooth를 지원하는 브라우저와 Python 3이 필요합니다.
 
 ```sh
 git clone https://github.com/ouor/dolewa-printer.git
@@ -16,7 +18,7 @@ cd dolewa-printer
 npm start        # 또는: python -m http.server 8088 --bind 127.0.0.1 --directory web
 ```
 
-`http://localhost:8088`을 열고 이미지를 고른 뒤 **인쇄**를 누르면 기기 선택 창에 `LX-D08`이 나옵니다. 다른 곳에서 쓰려면 `web/` 폴더를 HTTPS로 올리면 됩니다. Web Bluetooth는 localhost와 HTTPS에서만 동작합니다.
+`http://localhost:8088`을 열고 이미지를 고른 뒤 **인쇄**를 누르면 기기 선택 창에 `LX-D08`이 나옵니다. 다른 곳에서 쓰려면 `web/` 폴더를 HTTPS로 올리면 됩니다. Cloudflare Workers에는 [cloudflare.config.ts](cloudflare.config.ts)의 주소를 바꾸고 `npx cf@1 deploy web`으로 올립니다. Web Bluetooth는 localhost와 HTTPS에서만 동작합니다.
 
 프린터는 한 번에 한 곳에만 연결됩니다. 목록에 없으면 전원과 다른 앱의 연결을 확인하세요.
 
