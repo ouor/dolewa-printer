@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>D8 프린터</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="stage">
+    <div id="strip">
+      <div class="label edge"></div>
+      <div class="label" id="label"><canvas id="preview" role="img" aria-label="인쇄 미리보기"></canvas></div>
+      <div class="label edge"></div>
+    </div>
+    <button id="pick" type="button">이미지 열기</button>
+    <input id="file" type="file" accept="image/*" hidden>
+  </main>
+
+  <form id="panel">
+    <header>
+      <span id="device">연결 안 됨</span>
+      <button id="connect" type="button">연결</button>
+    </header>
+
+    <fieldset>
+      <legend>용지</legend>
+      <div class="choice" role="radiogroup" aria-label="용지 종류">
+        <label><input type="radio" name="paper" value="label" checked><span>라벨</span></label>
+        <label><input type="radio" name="paper" value="roll"><span>연속</span></label>
+      </div>
+      <div class="sizes">
+        <label>폭<input type="number" name="width" min="10" max="58" step="0.5" value="50" required><i>mm</i></label>
+        <label>높이<input type="number" name="height" min="5" max="300" step="0.1" value="50" required><i>mm</i></label>
+        <label>간격<input type="number" name="gap" min="1" max="10" step="0.1" value="3" required><i>mm</i></label>
+      </div>
+      <div class="choice" role="radiogroup" aria-label="시작 위치">
+        <label><input type="radio" name="start" value="next" checked><span>다음 라벨</span></label>
+        <label><input type="radio" name="start" value="rest"><span>남은 칸</span></label>
+        <label><input type="radio" name="start" value="gap"><span>이어서</span></label>
+      </div>
+      <label class="slider">위치<input type="range" name="shift" min="-5" max="5" step="0.25" value="0"><output></output></label>
+      <div class="row">
+        <button type="button" id="align">틈 맞추기</button>
+        <button type="button" id="ruler">눈금 인쇄</button>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>이미지</legend>
+      <div class="choice" role="radiogroup" aria-label="맞춤">
+        <label><input type="radio" name="fit" value="contain" checked><span>전체 보이기</span></label>
+        <label><input type="radio" name="fit" value="cover"><span>꽉 채우기</span></label>
+      </div>
+      <div class="choice" role="radiogroup" aria-label="변환">
+        <label><input type="radio" name="mode" value="dither" checked><span>사진</span></label>
+        <label><input type="radio" name="mode" value="threshold"><span>글자·선</span></label>
+      </div>
+      <label class="slider">밝기<input type="range" name="brightness" min="-100" max="100" value="0"><output></output></label>
+      <label class="slider">대비<input type="range" name="contrast" min="-100" max="100" value="0"><output></output></label>
+      <div class="row"><button type="button" id="rotate">90° 회전</button></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>출력</legend>
+      <label class="slider">농도<input type="range" name="density" min="1" max="7" value="4"><output></output></label>
+      <div class="sizes"><label>매수<input type="number" name="copies" min="1" max="50" step="1" value="1" required></label></div>
+    </fieldset>
+
+    <footer>
+      <progress id="progress" aria-label="인쇄 진행" max="1" value="0"></progress>
+      <p id="message" role="status"></p>
+      <div class="row">
+        <button id="finish" type="button" disabled>작업 종료</button>
+        <button id="print" type="submit" disabled>인쇄</button>
+      </div>
+    </footer>
+  </form>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
