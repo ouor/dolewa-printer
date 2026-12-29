@@ -2,7 +2,7 @@
 
 블루투스 열전사 프린터 DOLEWA D8(`LX-D08`)로 웹 페이지에서 이미지를 바로 인쇄합니다. 라벨 한 장을 위끝부터 아래끝까지 찍고, 틈에서 뜯을 수 있게 내보냅니다. 앱 설치와 서버가 필요 없고 이미지는 브라우저 밖으로 나가지 않습니다.
 
-**[바로 쓰기: dorewa.ouor.me](https://dorewa.ouor.me)** (PC나 Android의 Chrome, Edge)
+**[바로 쓰기: dorewa.ouor.me](https://dorewa.ouor.me)** (PC나 Android의 Chrome, Edge). 브라우저 메뉴에서 앱으로 설치할 수 있고, 한 번 연 뒤에는 인터넷 없이도 인쇄됩니다.
 
 ![라벨 두 장을 이어 찍은 모습](notes/images/08-final.jpg)
 
@@ -70,6 +70,7 @@ uv run tools/probe.py --raw tape.raw
 | `web/feed.js` | 용지 이송 계산. 헤드~절취선 같은 실측값이 여기 있다 |
 | `web/printer.js` | BLE 연결과 전송 |
 | `web/head.js`, `web/timer.js` | 헤드 규격, 숨은 탭에서도 늦어지지 않는 타이머 |
+| `web/sw.js`, `web/manifest.webmanifest` | 앱 설치와 오프라인 사용. `web/`에 파일을 더하면 `sw.js` 목록에도 넣는다 |
 
 ## 출처와 라이선스
 

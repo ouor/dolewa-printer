@@ -231,6 +231,9 @@ printer.addEventListener("change", () => {
 form.addEventListener("input", () => { save(); renderSoon(); });
 new ResizeObserver(resize).observe(stage);
 
+// 설치와 오프라인 사용. 등록에 실패해도 인쇄에는 지장이 없다.
+navigator.serviceWorker?.register("sw.js").catch(() => {});
+
 restore();
 render();
 if (!printer.supported) say("Chrome이나 Edge에서 localhost 또는 HTTPS로 열어야 합니다.", true);
