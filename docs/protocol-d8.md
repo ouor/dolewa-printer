@@ -57,5 +57,5 @@ BLE, 이름 `LX-D08`, 서비스 `FFE6`, 쓰기 `FFE1`(응답 없음), 알림 `FF
 - 가는 글꼴 20px 이하는 흐리고, 굵은 글꼴은 18px도 읽힌다.
 - 가로로 꽉 찬 얇은 선과 식은 헤드로 찍는 첫 1~2cm는 흐리다.
 
-계산은 `web/feed.js`, 연속 용지 측정은 `tools/probe.py`.
+계산은 `web/d8/feed.js`, 연속 용지 측정은 `tools/probe.py`.
 측정 과정은 [실험 노트](../notes/README.md).

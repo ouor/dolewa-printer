@@ -1,7 +1,8 @@
 // 인쇄할 한 장의 크기를 정하고 그린다.
 import { restRows } from "./feed.js";
-import { DOTS_PER_MM, HEAD_DOTS } from "./head.js";
-import { place } from "./raster.js";
+import { DOTS_PER_MM } from "../head.js";
+import { place } from "../raster.js";
+import { HEAD_DOTS } from "./head.js";
 
 // 캔버스는 65,535줄을 넘으면 오류 없이 백지가 되고, 그 전에도 메모리를 많이 쓴다.
 const MAX_ROLL_MM = 3000;

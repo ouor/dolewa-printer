@@ -1,48 +1,74 @@
-import { DOTS_PER_MM } from "./head.js";
-import { drawPage, drawRuler, layoutPage } from "./page.js";
+// 화면. 기종마다 다른 용지 계산과 배치는 d8/model.js와 t01/model.js에 있다.
+import { d8 } from "./d8/model.js";
 import { Printer } from "./printer.js";
-import { pack, toDots, toGray } from "./raster.js";
-import { ejectPlan, isOpen, printPlan, send, startAfterStatus } from "./session.js";
+import { send } from "./send.js";
+import { t01 } from "./t01/model.js";
+
+const MODELS = { d8, t01 };
 
 const $ = (id) => document.getElementById(id);
 const form = $("panel");
 const field = form.elements;
 const stage = $("stage");
 const preview = $("preview");
-const printer = new Printer();
 
+let model = null; // MODELS의 값
+let printer = null;
+let density; // 사용자가 고른 농도
 let image = null; // 원본 (ImageBitmap)
 let opened = 0;
-let turns = 0;
-let page = null; // layoutPage의 결과
-let dots = null;
+let turns = 0; // 시계 방향 90° 회전 수
+let page = null; // model.render의 결과
 let busy = false;
 
+const printers = new Map(Object.values(MODELS).map((one) => [one, new Printer(one.printer)]));
+
 // ── 설정 ──────────────────────────────────────────────
-const STORAGE_KEY = "dolewa-d8.settings";
-const SAVED = ["paper", "width", "height", "gap", "start", "shift", "fit", "mode", "brightness", "contrast", "density"];
+const MODEL_KEY = "dolewa.model";
+const initial = new Map(Object.values(MODELS).flatMap((one) => one.saved).map((name) => [name, field[name].value]));
+const settings = new Map(); // 기종 → 저장된 값
 
 // 저장소가 막힌 브라우저에서도 인쇄는 되어야 하므로 실패를 무시한다.
-function restore() {
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? {}; } catch {}
-  for (const name of SAVED) if (name in saved) field[name].value = saved[name];
+function load(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+function store(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
 }
 
 function save() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(SAVED.map((n) => [n, field[n].value])))); } catch {}
+  const values = { ...Object.fromEntries(model.saved.map((name) => [name, field[name].value])), density };
+  settings.set(model, values);
+  store(model.storage, values);
 }
 
-const paper = () => ({
-  type: field.paper.value,
-  width: field.width.valueAsNumber,
-  height: field.height.valueAsNumber,
-  gap: field.gap.valueAsNumber,
-  start: field.start.value,
-  shift: field.shift.valueAsNumber,
-});
+function use(name) {
+  if (printer?.connected) printer.disconnect();
+  model = MODELS[name] ?? d8;
+  printer = printers.get(model);
+  const id = model === t01 ? "t01" : "d8";
+  field.model.value = id;
+  document.body.dataset.model = id;
+  document.body.classList.remove("roll");
+  // 다른 기종의 입력은 숨기고, 값 검사에서도 빠지게 끈다.
+  for (const part of document.querySelectorAll("[data-for]")) {
+    part.hidden = part.dataset.for !== id;
+    for (const input of part.querySelectorAll("input, select, textarea")) input.disabled = part.hidden;
+  }
+  for (const input of [...field.mode, field.brightness, field.shift]) input.disabled = false;
+  field.shift.min = -model.maxShift;
+  field.shift.max = model.maxShift;
+  const saved = settings.get(model) ?? load(model.storage) ?? {};
+  for (const key of model.saved) field[key].value = saved[key] ?? model.defaults[key] ?? initial.get(key);
+  density = field.density.value;
+  page = null;
+  say("");
+  render();
+  if (!printer.supported) say("Chrome이나 Edge에서 localhost 또는 HTTPS로 열어야 합니다.", true);
+}
 
 function setStart(start) {
+  if (!model.startAfterStatus) return;
   field.start.value = start;
   save();
   renderSoon();
@@ -50,29 +76,28 @@ function setStart(start) {
 
 // ── 미리보기 ──────────────────────────────────────────
 function render() {
-  const now = paper();
-  const isLabel = now.type === "label";
+  const fixed = model.fixedDensity?.(field) ?? null;
+  field.density.disabled = fixed !== null;
+  field.density.value = fixed ?? density;
   for (const slider of form.querySelectorAll(".slider")) {
     slider.querySelector("output").value = slider.querySelector("input").value;
   }
-  for (const input of [field.height, field.gap, field.shift, ...field.start]) input.disabled = !isLabel;
-  document.body.classList.toggle("roll", !isLabel);
-  if (!form.checkValidity()) return update();
+  const next = model.render(field, image, turns);
+  if (!next) return update();
 
   const before = page?.problem;
-  page = layoutPage(now, image, { turns, fit: field.fit.value });
+  page = next;
   if (page.problem) say(page.problem, true);
   else if (before) say("");
 
-  const pixels = drawPage(page.problem ? null : image, page, turns);
-  const gray = toGray(pixels.data, { brightness: field.brightness.valueAsNumber, contrast: field.contrast.valueAsNumber });
-  dots = toDots(gray, page.width, field.mode.value);
+  const { width, rows, dots } = page;
+  const pixels = new ImageData(width, rows);
   for (let i = 0; i < dots.length; i++) {
     pixels.data.fill(dots[i] ? 30 : 255, i * 4, i * 4 + 3);
     pixels.data[i * 4 + 3] = 255;
   }
-  preview.width = page.width;
-  preview.height = page.rows;
+  preview.width = width;
+  preview.height = rows;
   preview.getContext("2d").putImageData(pixels, 0, 0);
   resize();
   update();
@@ -80,16 +105,11 @@ function render() {
 
 // 미리보기 크기만 화면에 맞춘다.
 function resize() {
-  if (!page) return;
-  const { width, gap } = paper();
-  if (!(width > 0)) return;
-  const mm = Math.min(DOTS_PER_MM, (stage.clientWidth - 24) / (width + 4));
-  const style = stage.style;
-  style.setProperty("--mm", `${mm}px`);
-  style.setProperty("--w", width);
-  style.setProperty("--h", page.rows / DOTS_PER_MM);
-  style.setProperty("--gap", gap || 0);
-  preview.style.width = `${(page.width / DOTS_PER_MM) * mm}px`;
+  const frame = page && model.frame(field, page, stage.clientWidth - 24);
+  if (!frame) return;
+  stage.style.setProperty("--mm", `${frame.mm}px`);
+  for (const [name, value] of Object.entries(frame.vars)) stage.style.setProperty(`--${name}`, value);
+  preview.style.width = `${frame.canvas}px`;
 }
 
 let queued = false;
@@ -116,11 +136,20 @@ async function open(blob) {
   }
 }
 
-$("pick").onclick = () => $("file").click();
+for (const id of ["pick", "load"]) $(id).onclick = () => $("file").click();
 $("file").onchange = (e) => { open(e.target.files[0]); e.target.value = ""; };
 $("rotate").onclick = () => { turns = (turns + 1) % 4; render(); };
+$("clear").onclick = () => {
+  opened++;
+  image?.close();
+  image = null;
+  render();
+};
 
-addEventListener("paste", (e) => open([...e.clipboardData.files].find((f) => f.type.startsWith("image/"))));
+addEventListener("paste", (e) => {
+  const file = [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
+  if (file) { e.preventDefault(); open(file); }
+});
 addEventListener("dragover", (e) => { e.preventDefault(); stage.classList.add("drop"); });
 addEventListener("dragleave", (e) => { if (!e.relatedTarget) stage.classList.remove("drop"); });
 addEventListener("drop", (e) => {
@@ -139,9 +168,9 @@ function say(text, error = false) {
 
 function update() {
   const { connected, status, name, supported } = printer;
-  const now = paper();
-  const open = isOpen(now);
+  const { empty, open, canAlign } = model.state(field, image);
   const ready = !busy && supported && form.checkValidity();
+  const blocked = !page || Boolean(page.problem);
   const parts = [];
   if (status?.noPaper) parts.push("용지 없음");
   if (status?.overheated) parts.push("과열");
@@ -153,11 +182,13 @@ function update() {
   $("connect").textContent = connected ? "연결 끊기" : "연결";
   $("connect").disabled = !supported || (busy && !connected); // 인쇄 중에 누르면 멈춘다
   $("print").textContent = open ? "계속 인쇄" : "인쇄";
-  $("print").disabled = !ready || !image || Boolean(page?.problem);
-  $("ruler").disabled = !ready || Boolean(page?.problem);
+  $("print").disabled = !ready || empty || blocked;
+  $("ruler").disabled = !ready || blocked;
   $("finish").disabled = !ready || !open;
-  $("align").disabled = !ready || now.type !== "label" || open;
+  $("align").disabled = !ready || !canAlign;
   $("rotate").disabled = !image;
+  $("clear").disabled = !image;
+  for (const radio of field.model) radio.disabled = busy;
 }
 
 // 버튼 하나의 동작: 필요하면 먼저 연결하고, 실패는 한 줄로 알린다.
@@ -192,48 +223,50 @@ const sendPlan = (plan) => send(printer, plan, {
   onStart: setStart,
 });
 
-function print(pixelDots, copies) {
-  const now = paper();
-  const plan = printPlan(pack(pixelDots, page.width), now, copies);
-  run(async () => {
-    say("인쇄 중");
-    await sendPlan(plan);
-    say(now.type === "label" ? ASK_MORE : "인쇄 완료");
-  });
-}
+const print = (plan) => run(async () => {
+  say("인쇄 중");
+  await sendPlan(plan);
+  say(plan.then === "gap" ? ASK_MORE : "인쇄 완료");
+});
 
 // 틈을 절취면에 맞춘다. 작업 종료는 찍은 라벨을 뜯을 때, 틈 맞추기는 용지를 새로 끼웠을 때 쓴다.
 function eject() {
-  const plan = ejectPlan(paper());
+  const plan = model.eject(field);
   run(() => sendPlan(plan));
 }
 
 form.onsubmit = (e) => {
   e.preventDefault();
-  if (!image) return;
+  if (model.state(field, image).empty) return;
   render();
-  if (!page.problem) print(dots, field.copies.valueAsNumber);
+  if (page && !page.problem) print(model.print(field, page, field.copies.valueAsNumber));
 };
 
 $("connect").onclick = () => (printer.connected ? printer.disconnect() : run());
 $("finish").onclick = eject;
 $("align").onclick = eject;
-$("ruler").onclick = () => {
-  const { width, rows } = layoutPage(paper(), null);
-  print(toDots(toGray(drawRuler(width, rows).data), width, "threshold"), 1);
-};
+$("ruler").onclick = () => print(model.ruler(field));
 
-printer.addEventListener("change", () => {
-  const start = startAfterStatus(printer.status, field.start.value);
-  if (!busy && start !== field.start.value) setStart(start);
-  update();
+for (const [owner, one] of printers) {
+  one.addEventListener("change", () => {
+    if (owner !== model) return;
+    const start = model.startAfterStatus?.(one.status, field.start.value);
+    if (!busy && start && start !== field.start.value) setStart(start);
+    update();
+  });
+}
+form.addEventListener("input", (e) => {
+  if (e.target.name === "model") {
+    store(MODEL_KEY, e.target.value);
+    return use(e.target.value);
+  }
+  if (e.target === field.density) density = field.density.value;
+  save();
+  renderSoon();
 });
-form.addEventListener("input", () => { save(); renderSoon(); });
 new ResizeObserver(resize).observe(stage);
 
 // 설치와 오프라인 사용. 등록에 실패해도 인쇄에는 지장이 없다.
 navigator.serviceWorker?.register("sw.js").catch(() => {});
 
-restore();
-render();
-if (!printer.supported) say("Chrome이나 Edge에서 localhost 또는 HTTPS로 열어야 합니다.", true);
+use(load(MODEL_KEY));

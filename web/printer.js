@@ -1,9 +1,13 @@
-// DOLEWA D8 (LX-D08) BLE 드라이버. 프로토콜 정리는 docs/protocol.md.
+// DOLEWA D8 (LX-D08), T01 (DL-T01) BLE 드라이버. 프로토콜 정리는 docs/.
 
-import { ROW_BYTES } from "./head.js";
 import { sleep } from "./timer.js";
 
-const PACKET_BYTES = ROW_BYTES * 2;
+const PACKET_BYTES = 96;
+
+// auth: 인증을 거쳐야 인쇄되는지. T01은 인증 명령을 그대로 되돌려 보낸다.
+// settleMs: 완료 알림 뒤 자동 이송이 끝날 때까지. D8은 그 전에 다음 작업을 보내면 용지가 6mm쯤 더 나간다.
+export const D8 = { namePrefix: "LX-", auth: true, settleMs: 2000 };
+export const T01 = { namePrefix: "DL-T", auth: false, settleMs: 1500 };
 
 const SERVICE = 0xffe6;
 const WRITE = 0xffe1;
@@ -12,8 +16,6 @@ const NOTIFY = 0xffe2;
 // 프린터는 시작하자마자 용지를 움직이고 늦게 온 줄은 비워 두므로, 인쇄 속도보다 빠르게 보낸다.
 const PACE_MS = 10;
 const MAX_PACE_MS = 60;
-// 자동 이송(약 10mm)이 끝나기 전에 다음 작업을 보내면 용지가 6mm쯤 더 나간다.
-const SETTLE_MS = 2000;
 const FEED_MM_PER_S = 31;
 // 상태 알림이 정상이면 버퍼에 남은 줄을 찍는 중일 수 있어, 응답 대기를 이 횟수까지 늘린다.
 const MAX_WAITS = 10;
@@ -57,6 +59,7 @@ class PrinterError extends Error {}
 // 이벤트: "change" (연결 상태나 프린터 상태가 바뀜)
 export class Printer extends EventTarget {
   #bluetooth;
+  #model;
   #stallMs;
   #replyMs;
   #settleMs;
@@ -69,8 +72,9 @@ export class Printer extends EventTarget {
   status = null;
   connected = false;
 
-  constructor({ bluetooth = globalThis.navigator?.bluetooth, stallMs = 30000, replyMs = 5000, settleMs = SETTLE_MS } = {}) {
+  constructor(model, { bluetooth = globalThis.navigator?.bluetooth, stallMs = 30000, replyMs = 5000, settleMs = model.settleMs } = {}) {
     super();
+    this.#model = model;
     this.#bluetooth = bluetooth;
     this.#stallMs = stallMs;
     this.#replyMs = replyMs;
@@ -95,7 +99,7 @@ export class Printer extends EventTarget {
     if (!this.supported) throw new PrinterError("이 브라우저는 웹 블루투스를 지원하지 않습니다.");
     if ((await this.#bluetooth.getAvailability?.()) === false) throw new PrinterError("블루투스가 꺼져 있습니다.");
     const device = await this.#bluetooth.requestDevice({
-      filters: [{ namePrefix: "LX-" }],
+      filters: [{ namePrefix: this.#model.namePrefix }],
       optionalServices: [SERVICE],
     });
     if (device !== this.#device) {
@@ -126,15 +130,16 @@ export class Printer extends EventTarget {
     this.#onDisconnect();
   }
 
-  // data: 한 줄 48바이트, MSB가 왼쪽, 1이 검정. density: 1(연함)~7(진함)
-  async print(data, { density = 4, onProgress = () => {} } = {}) {
+  // data: 헤드 폭만큼을 한 줄로 이은 것. MSB가 왼쪽, 1이 검정. density: 1(연함)~7(진함)
+  // feed: 주면 끝난 뒤의 자동 이송을 이 값의 이동 명령으로 바꾼다. 기종마다 거리가 다르다(docs/).
+  async print(data, { density = 4, feed = null, onProgress = () => {} } = {}) {
     if (!this.connected) throw new PrinterError("프린터가 연결되어 있지 않습니다.");
     if (this.#job) throw new PrinterError("이미 인쇄 중입니다.");
     // 작업의 마지막 패킷은 찍히지 않으므로 빈 패킷을 하나 덧붙인다.
     const count = Math.ceil(data.length / PACKET_BYTES) + 1;
     if (count < 2 || count > 0xffff) throw new PrinterError("인쇄할 수 없는 길이입니다.");
 
-    const job = { count, next: 0, held: false, alive: false, finished: false, pace: PACE_MS, wake: () => {} };
+    const job = { count, feed, next: 0, held: false, alive: false, finished: false, pace: PACE_MS, wake: () => {} };
     this.#job = job;
     this.#changed();
     try {
@@ -186,6 +191,11 @@ export class Printer extends EventTarget {
         // 쓰는 동안 재전송 요청이 오면 next가 되돌아가므로 먼저 증가시킨다.
         const index = job.next++;
         await this.#write(rasterPacket(data, index));
+        // 완료되기 전에 보내야 듣는다. 재전송이 있어도 한 번만 보낸다.
+        if (index === job.count - 1 && job.feed !== null) {
+          await this.#write([0x5a, 0x03, job.feed, 0, 3, 0, 0, 0, 0, 0, 0, 0]);
+          job.feed = null;
+        }
         onProgress(index + 1, job.count);
         await sleep(job.pace);
       }
@@ -214,6 +224,7 @@ export class Printer extends EventTarget {
     const hello = this.#expect((v) => v[1] === 0x01 && v.length >= 10);
     await this.#write([0x5a, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     const mac = (await hello).slice(4, 10);
+    if (!this.#model.auth) return;
 
     const challenge = Uint8Array.from({ length: 10 }, () => 1 + Math.floor(Math.random() * 254));
     const accepted = this.#expect((v) => v[1] === 0x0a);
@@ -267,7 +278,7 @@ export class Printer extends EventTarget {
       job.held = false;
       job.wake();
     } else if (v[1] === 0x06 && ((v[2] << 8) | v[3]) === job.count) {
-      // 라벨 틈에 닿으면 데이터를 다 보내기 전에도 온다. 남은 줄은 버려진다.
+      // D8은 라벨 틈에 닿으면 데이터를 다 보내기 전에도 온다. 남은 줄은 버려진다.
       job.finished = true;
       job.wake();
     } else if (v[1] === 0x08) {

@@ -1,10 +1,13 @@
 // 인터넷이 없어도 열리게 한다. 페이지를 열 때 모든 파일을 한 벌로 새로 받고,
 // 제때 다 받지 못하면 지난번 한 벌을 그대로 쓴다. 새 파일과 옛 파일이 섞이지 않는다.
-const CACHE = "dolewa-d8";
+const CACHE = "dolewa-printer";
+const OLD_CACHE = "dolewa-d8"; // D8만 있던 때
 const TIMEOUT_MS = 3000;
 const FILES = [
   "./", "style.css", "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon-maskable.png",
-  "app.js", "feed.js", "head.js", "page.js", "printer.js", "raster.js", "session.js", "timer.js",
+  "app.js", "head.js", "printer.js", "raster.js", "send.js", "timer.js",
+  "d8/feed.js", "d8/head.js", "d8/model.js", "d8/page.js", "d8/session.js",
+  "t01/codes.js", "t01/compose.js", "t01/feed.js", "t01/head.js", "t01/model.js", "t01/qr.js",
 ];
 
 async function refresh(signal) {
@@ -28,7 +31,7 @@ async function openPage(request) {
 const urls = new Set(FILES.map((file) => new URL(file, self.registration.scope).pathname));
 
 self.addEventListener("install", (event) => event.waitUntil(refresh().then(() => self.skipWaiting())));
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (event) => event.waitUntil(Promise.all([self.clients.claim(), caches.delete(OLD_CACHE)])));
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);

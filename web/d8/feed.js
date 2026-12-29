@@ -4,9 +4,10 @@
 // 프린터는 헤드가 라벨 사이 틈에 닿으면 데이터가 남아 있어도 멈추고 작업을 끝낸다.
 // 다음 작업은 그 자리(라벨 위끝 바로 앞)에서 시작한다. 그래서 라벨마다 작업을 하나씩 보내면
 // 치수 오차가 쌓이지 않는다. 연속 용지에는 틈이 없으므로 전부 한 작업으로 보낸다.
-import { DOTS_PER_MM, ROW_BYTES } from "./head.js";
+import { DOTS_PER_MM } from "../head.js";
+import { ROW_BYTES } from "./head.js";
 
-// D8 실측값(docs/protocol.md)
+// D8 실측값(docs/protocol-d8.md)
 export const HEAD_TO_TEAR = 8.3;
 export const AUTO_FEED = 9.8; // 작업이 끝난 뒤 스스로 미는 거리. 틈을 만나면 거기서 멈춘다.
 export const LEAD = 1.1; // 틈에서 멈춘 헤드부터 다음 라벨 위끝까지

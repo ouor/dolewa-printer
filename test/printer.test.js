@@ -1,71 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { authReply, crc16Xmodem, Printer } from "../web/printer.js";
-import { AUTO_FEED, ejectJobs, HEAD_TO_TEAR, labelJobs, LEAD, restRows, rollJobs } from "../web/feed.js";
+import { crc16Xmodem, D8, Printer } from "../web/printer.js";
+import { AUTO_FEED, ejectJobs, HEAD_TO_TEAR, labelJobs, LEAD, restRows, rollJobs } from "../web/d8/feed.js";
+import { fake, received, sample } from "./fake.js";
 import { pack, place, toDots, toGray } from "../web/raster.js";
-
-const MAC = [0xa2, 0xff, 0x00, 0x12, 0x34, 0x56];
-
-// 문서화된 응답 규칙을 따르는 가짜 프린터. onRaster로 재전송·보류를 끼워 넣는다.
-function fake({ onRaster, authOk = true, silent = false } = {}) {
-  const rx = new EventTarget();
-  rx.startNotifications = async () => {};
-  const log = { control: [], rows: new Map(), order: [], overlap: false };
-  let count = 0;
-  let writing = false;
-  let challenge;
-  const notify = (...bytes) => setTimeout(() => {
-    rx.value = new DataView(Uint8Array.from(bytes).buffer);
-    rx.dispatchEvent(new Event("characteristicvaluechanged"));
-  });
-  const device = new EventTarget();
-  const tx = {
-    async writeValueWithoutResponse(v) {
-      log.overlap ||= writing;
-      writing = true;
-      await null;
-      writing = false;
-      if (v[0] === 0x55) {
-        const index = (v[1] << 8) | v[2];
-        log.order.push(index);
-        if (onRaster?.(index, notify, log, device)) return;
-        log.rows.set(index, v.slice(3, 99));
-        assert.equal(v.length, 100);
-        if (log.rows.size === count && !silent) notify(0x5a, 0x06, count >> 8, count & 255);
-        return;
-      }
-      log.control.push([...v]);
-      if (v[1] === 0x01) notify(0x5a, 0x01, 0, 3, ...MAC, 0, 0);
-      if (v[1] === 0x0a) { challenge = v.slice(2); notify(0x5a, 0x0a, 0, 0); }
-      if (v[1] === 0x0b) {
-        const ok = authOk && v.slice(2).every((b, i) => b === authReply(challenge, MAC)[i]);
-        notify(0x5a, 0x0b, ok ? 1 : 0);
-      }
-      if (v[1] === 0x03) notify(0x5a, 0x03, v[2]);
-      if (v[1] === 0x0c) notify(0x5a, 0x0c, v[2]);
-      if (v[1] === 0x04) {
-        if (v[4] === 0) count = (v[2] << 8) | v[3];
-        else notify(0x5a, 0x04, v[2], v[3], 1);
-      }
-    },
-  };
-  device.name = "LX-D08";
-  device.gatt = {
-    connected: false,
-    async connect() {
-      this.connected = true;
-      return { getPrimaryService: async (id) => {
-        assert.equal(id, 0xffe6);
-        return { getCharacteristic: async (c) => (c === 0xffe1 ? tx : rx) };
-      } };
-    },
-    disconnect() { this.connected = false; device.dispatchEvent(new Event("gattserverdisconnected")); },
-  };
-  return { bluetooth: { requestDevice: async () => device }, log, notify, device };
-}
-
-const sample = (rows) => Uint8Array.from({ length: rows * 48 }, (_, i) => (i * 31) & 255);
-const received = (log) => Buffer.concat([...log.rows.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v));
 
 test("CRC-16/XMODEM 표준 확인값", () => {
   assert.equal(crc16Xmodem(new TextEncoder().encode("123456789")), 0x31c3);
@@ -73,7 +11,7 @@ test("CRC-16/XMODEM 표준 확인값", () => {
 
 test("인증 후 홀수 줄 이미지를 그대로 보내고 작업을 닫는다", async () => {
   const f = fake();
-  const p = new Printer({ settleMs: 0, bluetooth: f.bluetooth });
+  const p = new Printer(D8, { settleMs: 0, bluetooth: f.bluetooth });
   await p.connect();
   const data = sample(9);
   await p.print(data, { density: 7 });
@@ -89,7 +27,7 @@ test("잃어버린 패킷(1부터 센 번호)부터 다시 보낸다", async () 
   const f = fake({ onRaster: (i, notify) => {
     if (i === 3 && !lost) { lost = true; notify(0x5a, 0x05, 0, 4); return true; }
   } });
-  const p = new Printer({ settleMs: 0, bluetooth: f.bluetooth });
+  const p = new Printer(D8, { settleMs: 0, bluetooth: f.bluetooth });
   await p.connect();
   const data = sample(20);
   await p.print(data);
@@ -108,7 +46,7 @@ test("보류 중에는 보내지 않고 재전송 신호로 이어 간다", asyn
       return true;
     }
   } });
-  const p = new Printer({ settleMs: 0, bluetooth: f.bluetooth });
+  const p = new Printer(D8, { settleMs: 0, bluetooth: f.bluetooth });
   await p.connect();
   const data = sample(20);
   await p.print(data);
@@ -117,18 +55,18 @@ test("보류 중에는 보내지 않고 재전송 신호로 이어 간다", asyn
 });
 
 test("인증 거부, 무응답, 도중 끊김은 오류로 끝난다", async () => {
-  const denied = new Printer({ settleMs: 0, bluetooth: fake({ authOk: false }).bluetooth });
+  const denied = new Printer(D8, { settleMs: 0, bluetooth: fake({ authOk: false }).bluetooth });
   await assert.rejects(denied.connect(), /인증/);
   assert.equal(denied.connected, false);
 
-  const quiet = new Printer({ settleMs: 0, bluetooth: fake({ silent: true }).bluetooth, stallMs: 50 });
+  const quiet = new Printer(D8, { settleMs: 0, bluetooth: fake({ silent: true }).bluetooth, stallMs: 50 });
   await quiet.connect();
   await assert.rejects(quiet.print(sample(4)), /응답하지/);
   assert.equal(quiet.connected, false);
   await quiet.connect(); // 다시 연결할 수 있다
   assert.equal(quiet.connected, true);
 
-  const cut = new Printer({ settleMs: 0, bluetooth: fake({ onRaster: (i, n, l, device) => {
+  const cut = new Printer(D8, { settleMs: 0, bluetooth: fake({ onRaster: (i, n, l, device) => {
     if (i === 2) device.gatt.disconnect();
   } }).bluetooth });
   await cut.connect();
@@ -138,7 +76,7 @@ test("인증 거부, 무응답, 도중 끊김은 오류로 끝난다", async () 
 
 test("쓰기가 실패하면 닫지 못한 작업이 남지 않게 연결을 끊는다", async () => {
   const f = fake({ onRaster: (i) => { if (i === 3) throw new Error("GATT operation failed"); } });
-  const p = new Printer({ settleMs: 0, bluetooth: f.bluetooth });
+  const p = new Printer(D8, { settleMs: 0, bluetooth: f.bluetooth });
   await p.connect();
   await assert.rejects(p.print(sample(20)), /보내지 못했습니다/);
   assert.equal(p.connected, false);
@@ -149,16 +87,16 @@ test("연결 문제를 기기 선택 취소와 구분한다", async () => {
   const notFound = () => Object.assign(new Error("no service"), { name: "NotFoundError" });
   const f = fake();
   f.device.gatt.connect = async () => { throw notFound(); };
-  await assert.rejects(new Printer({ bluetooth: f.bluetooth }).connect(), { message: /연결하지 못했습니다/, name: "Error" });
+  await assert.rejects(new Printer(D8, { bluetooth: f.bluetooth }).connect(), { message: /연결하지 못했습니다/, name: "Error" });
   const off = { getAvailability: async () => false, requestDevice: async () => assert.fail() };
-  await assert.rejects(new Printer({ bluetooth: off }).connect(), /꺼져/);
+  await assert.rejects(new Printer(D8, { bluetooth: off }).connect(), /꺼져/);
   const closed = { requestDevice: async () => { throw notFound(); } };
-  await assert.rejects(new Printer({ bluetooth: closed }).connect(), { name: "NotFoundError" });
+  await assert.rejects(new Printer(D8, { bluetooth: closed }).connect(), { name: "NotFoundError" });
 });
 
 test("상태 알림이 오는 동안은 늦게 끝나는 작업을 기다린다", async () => {
   const f = fake({ silent: true });
-  const p = new Printer({ settleMs: 0, bluetooth: f.bluetooth, stallMs: 60 });
+  const p = new Printer(D8, { settleMs: 0, bluetooth: f.bluetooth, stallMs: 60 });
   await p.connect();
   const alive = setInterval(() => f.notify(0x5a, 0x02, 80, 0, 0, 0, 0, 3), 20);
   setTimeout(() => f.notify(0x5a, 0x06, 0, 3), 300);
@@ -169,7 +107,7 @@ test("상태 알림이 오는 동안은 늦게 끝나는 작업을 기다린다"
 
 test("상태 알림을 읽는다", async () => {
   const f = fake();
-  const p = new Printer({ settleMs: 0, bluetooth: f.bluetooth });
+  const p = new Printer(D8, { settleMs: 0, bluetooth: f.bluetooth });
   await p.connect();
   f.notify(0x5a, 0x02, 87, 1, 0, 1, 0, 3, 0, 0, 0, 0);
   await new Promise((r) => p.addEventListener("change", r, { once: true }));
@@ -179,11 +117,11 @@ test("상태 알림을 읽는다", async () => {
 test("이미지 변환: 투명은 흰색, 왼쪽이 MSB, 좁은 라벨은 가운데", () => {
   const gray = toGray(Uint8Array.from([0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255]), { brightness: -100 });
   assert.deepEqual([...gray], [255, 0, 255]);
-  const row = pack(Uint8Array.from({ length: 384 }, (_, x) => (x === 0 || x === 383 ? 1 : 0)), 384);
+  const row = pack(Uint8Array.from({ length: 384 }, (_, x) => (x === 0 || x === 383 ? 1 : 0)), 384, 384);
   assert.equal(row.length, 48);
   assert.equal(row[0], 0x80);
   assert.equal(row[47], 0x01);
-  assert.equal(pack(Uint8Array.of(1, 1, 1, 1, 1, 1, 1, 1), 8)[23], 0x0f);
+  assert.equal(pack(Uint8Array.of(1, 1, 1, 1, 1, 1, 1, 1), 8, 384)[23], 0x0f);
   assert.deepEqual(place(200, 100, 384, 400, "contain"), { x: 0, y: 104, w: 384, h: 192 });
 });
 
@@ -198,7 +136,7 @@ test("라벨 틈에서 먼저 온 완료 신호로 끝내고, 다른 작업의 �
     if (i === 2) notify(0x5a, 0x06, 0, 99);
     if (i === 10) notify(0x5a, 0x06, 0, 201);
   } });
-  const p = new Printer({ settleMs: 0, bluetooth: f.bluetooth, stallMs: 200 });
+  const p = new Printer(D8, { settleMs: 0, bluetooth: f.bluetooth, stallMs: 200 });
   await p.connect();
   await p.print(sample(400));
   assert.ok(f.log.order.length > 10 && f.log.order.length < 30, `${f.log.order.length}`);
@@ -279,7 +217,7 @@ test("틈의 앞쪽, 가운데, 뒤쪽 어디를 뜯어 끼워도 그림이 잘�
 
 test("이동은 거리를 그대로 보내고, 잘못된 거리와 인쇄 중 이동은 거부한다", async () => {
   const f = fake();
-  const p = new Printer({ settleMs: 0, bluetooth: f.bluetooth });
+  const p = new Printer(D8, { settleMs: 0, bluetooth: f.bluetooth });
   await p.connect();
   await p.move(8);
   assert.deepEqual(f.log.control.at(-1), [0x5a, 3, 8, 0, 3, 0, 0, 0, 0, 0, 0, 0]);
@@ -311,4 +249,12 @@ test("연속 용지는 여러 장도 한 작업이고 사이가 6mm 빈다", () 
   assert.deepEqual(job.subarray(0, page.length), page);
   assert.ok(job.subarray(page.length, page.length + 48 * 48).every((b) => b === 0));
   assert.deepEqual(job.subarray(page.length + 48 * 48, 2 * page.length + 48 * 48), page);
+});
+
+test("D8에는 인쇄 도중 이동 명령을 보내지 않는다", async () => {
+  const f = fake();
+  const p = new Printer(D8, { settleMs: 0, bluetooth: f.bluetooth });
+  await p.connect();
+  await p.print(sample(9));
+  assert.ok(f.log.control.every((v) => v[1] !== 0x03));
 });

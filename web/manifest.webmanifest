@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "D8 프린터",
-  "short_name": "D8 프린터",
+  "name": "라벨 프린터",
+  "short_name": "라벨 프린터",
   "lang": "ko",
   "start_url": "./",
   "scope": "./",

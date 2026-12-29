@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { layoutPage } from "../web/page.js";
-import { ejectPlan, isOpen, printPlan, send, startAfterStatus } from "../web/session.js";
+import { layoutPage } from "../web/d8/page.js";
+import { ejectPlan, isOpen, printPlan, startAfterStatus } from "../web/d8/session.js";
+import { send } from "../web/send.js";
 
 const label = { type: "label", width: 50, height: 50, gap: 3, start: "next", shift: 0 };
 const roll = { ...label, type: "roll" };

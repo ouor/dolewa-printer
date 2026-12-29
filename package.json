@@ -1,7 +1,7 @@
 {
   "name": "dolewa-printer",
   "private": true,
-  "description": "DOLEWA D8(LX-D08) 열전사 프린터용 웹 블루투스 인쇄 페이지",
+  "description": "DOLEWA D8(LX-D08), T01(DL-T01) 프린터용 웹 블루투스 인쇄 페이지",
   "license": "MIT",
   "engines": { "node": ">=22" },
   "type": "module",

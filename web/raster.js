@@ -1,5 +1,3 @@
-import { HEAD_DOTS, ROW_BYTES } from "./head.js";
-
 // RGBA 픽셀을 0~255 밝기로 바꾼다. 투명한 곳은 종이색(흰색)으로 본다.
 export function toGray(rgba, { brightness = 0, contrast = 0 } = {}) {
   const gray = new Float32Array(rgba.length / 4);
@@ -40,14 +38,15 @@ export function toDots(gray, width, mode) {
   return dots;
 }
 
-// 헤드 폭 가운데에 맞춰 1비트로 묶는다.
-export function pack(dots, width) {
+// 헤드 폭(점) 가운데에 맞춰 1비트로 묶는다.
+export function pack(dots, width, headDots) {
+  const rowBytes = headDots / 8;
   const height = dots.length / width;
-  const left = Math.floor((HEAD_DOTS - width) / 2);
-  const out = new Uint8Array(height * ROW_BYTES);
+  const left = Math.floor((headDots - width) / 2);
+  const out = new Uint8Array(height * rowBytes);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      if (dots[y * width + x]) out[y * ROW_BYTES + ((left + x) >> 3)] |= 0x80 >> ((left + x) & 7);
+      if (dots[y * width + x]) out[y * rowBytes + ((left + x) >> 3)] |= 0x80 >> ((left + x) & 7);
     }
   }
   return out;
